@@ -91,6 +91,7 @@ function loadData() {
 async function flushSavedData() {
   if (saveInProgress) return;
   saveInProgress = true;
+  let retryDelay = SAVE_DEBOUNCE_MS;
   try {
     while (saveDirty) {
       saveDirty = false;
@@ -113,7 +114,9 @@ async function flushSavedData() {
           );
         } catch (error) {
           console.error('Could not save bot data to MongoDB:', error);
-          // Keep the latest state marked dirty so a later save can retry.
+          // Avoid hammering an unavailable database; retry the latest state
+          // after a longer pause, while local persistence remains available.
+          retryDelay = 30000;
           saveDirty = true;
           break;
         }
@@ -125,7 +128,7 @@ async function flushSavedData() {
       saveTimer = setTimeout(() => {
         saveTimer = null;
         flushSavedData().catch(error => console.error('Bot data flush failed:', error));
-      }, SAVE_DEBOUNCE_MS);
+      }, retryDelay);
       saveTimer.unref?.();
     }
   }
@@ -248,6 +251,14 @@ async function releaseRuntimeLock() {
   runtimeReady = false;
   if (runtimeLockHeartbeat) clearInterval(runtimeLockHeartbeat);
   runtimeLockHeartbeat = null;
+
+  // Flush pending state before releasing the lock or closing MongoDB.
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  await flushSavedData().catch(error => console.error('Final bot data flush failed:', error));
+
   if (runtimeLockCollection) {
     await runtimeLockCollection.deleteOne({ _id: '3st-discord-bot-runtime', owner: runtimeInstanceId }).catch(() => {});
   }
