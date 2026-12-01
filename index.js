@@ -31,7 +31,10 @@ const MONGODB_URI = process.env.MONGODB_URI;
 const MONGODB_DB_NAME = process.env.MONGODB_DB_NAME;
 let mongoClient = null;
 let mongoCollection = null;
-let mongoSaveQueue = Promise.resolve();
+let saveTimer = null;
+let saveInProgress = false;
+let saveDirty = false;
+const SAVE_DEBOUNCE_MS = 1000;
 let runtimeLockCollection = null;
 let processedCommandCollection = null;
 let runtimeLockHeartbeat = null;
@@ -85,24 +88,57 @@ function loadData() {
   } catch { return structuredClone(defaultData); }
 }
 
-function saveData() {
-  const snapshot = structuredClone(data);
+async function flushSavedData() {
+  if (saveInProgress) return;
+  saveInProgress = true;
   try {
-    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(snapshot, null, 2));
-  } catch (error) {
-    console.error('Could not save bot data locally:', error);
-  }
+    while (saveDirty) {
+      saveDirty = false;
+      // Clone once per batch, not once per event. This prevents bursts of full
+      // database snapshots building up in memory and in the MongoDB write queue.
+      const snapshot = structuredClone(data);
+      try {
+        fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+        fs.writeFileSync(DATA_FILE, JSON.stringify(snapshot, null, 2));
+      } catch (error) {
+        console.error('Could not save bot data locally:', error);
+      }
 
-  if (mongoCollection) {
-    mongoSaveQueue = mongoSaveQueue
-      .then(() => mongoCollection.replaceOne(
-        { _id: 'main' },
-        { _id: 'main', payload: snapshot, updatedAt: new Date() },
-        { upsert: true }
-      ))
-      .catch(error => console.error('Could not save bot data to MongoDB:', error));
+      if (mongoCollection) {
+        try {
+          await mongoCollection.replaceOne(
+            { _id: 'main' },
+            { _id: 'main', payload: snapshot, updatedAt: new Date() },
+            { upsert: true }
+          );
+        } catch (error) {
+          console.error('Could not save bot data to MongoDB:', error);
+          // Keep the latest state marked dirty so a later save can retry.
+          saveDirty = true;
+          break;
+        }
+      }
+    }
+  } finally {
+    saveInProgress = false;
+    if (saveDirty && !saveTimer) {
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        flushSavedData().catch(error => console.error('Bot data flush failed:', error));
+      }, SAVE_DEBOUNCE_MS);
+      saveTimer.unref?.();
+    }
   }
+}
+
+function saveData() {
+  saveDirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    flushSavedData().catch(error => console.error('Bot data flush failed:', error));
+  }, SAVE_DEBOUNCE_MS);
+  saveTimer.unref?.();
 }
 
 async function initializeMongoDB() {
@@ -112,7 +148,13 @@ async function initializeMongoDB() {
   }
 
   try {
-    mongoClient = new MongoClient(MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    mongoClient = new MongoClient(MONGODB_URI, {
+      serverSelectionTimeoutMS: 10000,
+      maxPoolSize: 5,
+      minPoolSize: 0,
+      maxConnecting: 2,
+      retryWrites: true
+    });
     await mongoClient.connect();
     const db = MONGODB_DB_NAME ? mongoClient.db(MONGODB_DB_NAME) : mongoClient.db();
 
@@ -1101,6 +1143,7 @@ client.on('inviteDelete', invite => {
 });
 
 let welcomeBackgroundPromise;
+let blehhhEmojiCache = null;
 
 async function createWelcomeCard(member, memberCount) {
   const sharp = require('sharp');
@@ -1250,6 +1293,13 @@ client.once('ready', async () => {
     client.destroy();
     return;
   }
+  const threeStGuild = client.guilds.cache.get(THREE_ST_GUILD_ID);
+  if (threeStGuild) {
+    blehhhEmojiCache = await threeStGuild.emojis.fetch().catch(error => {
+      console.error('[BLEHHH] Could not preload server emojis:', error.message);
+      return threeStGuild.emojis.cache;
+    });
+  }
   await initializeInviteSnapshots();
   await recoverTicketPanels().catch(err => console.error('Ticket recovery error:', err));
   await restore67Effects().catch(err => console.error('67 effect recovery error:', err));
@@ -1276,18 +1326,13 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  // Fetch the current member and emoji list to avoid stale/missing cache entries.
-  const member = await message.guild.members.fetch(message.author.id).catch(error => {
-    console.error('[BLEHHH] Could not fetch message author member:', error.message);
-    return null;
-  });
+  // Use Discord.js caches on the hot message path; REST-fetching members and
+  // the full emoji list for every message creates avoidable network and memory spikes.
+  const member = message.member || message.guild.members.cache.get(message.author.id);
   if (!member?.roles.cache.has(BLEHHH_ROLE_ID)) return;
 
-  const emojis = await message.guild.emojis.fetch().catch(error => {
-    console.error('[BLEHHH] Could not fetch server emojis:', error.message);
-    return null;
-  });
-  const emoji = emojis?.find(e => e.name === 'Blehhh_emoji');
+  const emoji = blehhhEmojiCache?.find(e => e.name === 'Blehhh_emoji') ||
+    message.guild.emojis.cache.find(e => e.name === 'Blehhh_emoji');
   if (!emoji) {
     console.error('[BLEHHH] Server emoji "blehhh_emoji" was not found. Check the exact emoji name and bot access.');
     return;
@@ -1678,11 +1723,8 @@ async function handleCommandMessage(message) {
 
         await target.roles.add(blehhhRole, `Blehhh by ${message.author.tag} for ${prettyDuration(duration)}`);
 
-        const serverEmojis = await message.guild.emojis.fetch().catch(error => {
-          console.error('[BLEHHH COMMAND] Could not fetch server emojis:', error.message);
-          return null;
-        });
-        const blehhhEmoji = serverEmojis?.find(e => e.name === 'Blehhh_emoji');
+        const blehhhEmoji = blehhhEmojiCache?.find(e => e.name === 'Blehhh_emoji') ||
+          message.guild.emojis.cache.find(e => e.name === 'Blehhh_emoji');
         if (blehhhEmoji) {
           await message.react(blehhhEmoji).catch(error => console.error('[BLEHHH COMMAND] Could not react with :blehhh_emoji::', error.message));
         } else {
