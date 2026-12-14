@@ -2629,7 +2629,7 @@ client.on('interactionCreate', async (interaction) => {
       const [, action, currentRaw] = interaction.customId.split(':');
       const current = Number(currentRaw) || 0;
       const prefix = getPrefix(interaction.guildId);
-      const pageCount = Math.max(1, Math.ceil(commandList(prefix).length / 8));
+      const pageCount = Math.max(1, new Set(commandList(prefix).map(([, , category]) => category)).size);
       let next = current;
       if (action === 'next') next = Math.min(pageCount - 1, current + 1);
       if (action === 'prev') next = Math.max(0, current - 1);
