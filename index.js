@@ -641,66 +641,84 @@ function findRole(guild, text) {
 }
 
 function commandList(prefix) {
+  // Keep this as the single source of truth for the public prefix-command guide.
+  // Each entry is [usage, short explanation, category].
   return [
-    [`${prefix}warn @user [reason]`, 'Warn a member and DM them the warning card.'],
-    [`${prefix}unwarn @user <number>`, 'Remove one or more warning numbers.'],
-    [`${prefix}warnings @user`, 'Show how many warnings a member has and list their warnings.'],
-    [`${prefix}mute/timeout @user <time> [reason]`, 'Timeout a member for a duration.'],
-    [`${prefix}unmute/untimeout @user`, 'Remove a member timeout.'],
-    [`${prefix}afk [reason]`, 'Set yourself AFK; it is removed when you return.'],
-    [`${prefix}nick/ n @user <nickname>`, 'Change a member nickname.'],
-    [`${prefix}clearnick/ cn @user`, 'Clear a member nickname.'],
-    [`${prefix}serverinfo`, 'Show server statistics and icon.'],
-    [`${prefix}roleinfo @role`, 'Show role details and permissions in two columns.'],
-    [`${prefix}checkuser @user`, 'Show a normal member profile and tracked warnings received (Level 30+ role).'],
-    [`${prefix}modcheck @staff`, 'Staff-only dashboard showing tracked moderation actions issued by a staff member.'],
-    [`${prefix}embed #HEX <message>`, 'Send multiline text, Markdown and mentions inside a custom-color embed; attach a photo to include it.'],
-    [`${prefix}panelbutton / button <messageID> | label | #channel or URL`, 'Add a link or channel button to a bot message.'],
-    [`${prefix}truth / dare / tod`, 'Get a Truth, Dare, or random Truth-or-Dare prompt.'],
-    [`${prefix}setwelcome #channel`, 'Set the server welcome channel (Manage Server).'],
-    [`${prefix}setgoodbye #channel`, 'Set the server goodbye channel (Manage Server).'],
-    [`${prefix}settryout #channel`, 'Set the tryout information channel (Manage Server).'],
-    [`${prefix}lvl <2|5|10|15|20|30|40|50|67> @user`, 'Owner-only: assign a level role.'],
-    [`${prefix}lvl remove <level> @user`, 'Owner-only: remove the selected level role.'],
-    [`${prefix}invites [@user]`, 'View valid, bot, suspicious, and departed invite counts.'],
-    [`${prefix}wyr / nhie / random`, 'Play Would You Rather, Never Have I Ever, or get a random game prompt.'],
-    [`${prefix}priv`, 'Send a random Roblox private-server link.'],
-    [`${prefix}birthday @user / rbirthday @user`, 'Give or remove the 24-hour birthday effect (staff).'],
-    [`${prefix}6777 @user`, 'Give the 6777 role and reaction for five minutes (Level 67).'],
-    [`${prefix}poop @user`, 'Give the Poop role and reaction for five minutes (staff).'],
-    [`${prefix}reactset @user emoji duration`, 'Apply a custom reaction for a duration using an authorized role.'],
-    [`${prefix}webhook`, 'Open the interactive webhook creator and manager.'],
-    [`${prefix}role/ r add|give|remove @user <role>`, 'Add or remove a role by name.'],
-    [`${prefix}prefix <prefix>`, 'Change this server’s bot prefix.'],
-    [`${prefix}slowmode <time|off>`, 'Set channel slowmode or turn it off, e.g. 10s, 5m, 1h, off.'],
-    [`${prefix}lock`, 'Lock this channel so @everyone cannot send messages.'],
-    [`${prefix}unlock`, 'Unlock this channel so @everyone can send messages again.'],
-    [`${prefix}p/ c/ purge <amount>`, 'Delete recent messages.'],
-    [`${prefix}s/ snipe [number]`, 'Show the Nth most recently deleted message (1 = newest).'],
-    [`${prefix}cs`, 'Clear deleted-message snipes.'],
-    [`${prefix}es`, 'Show the latest edited message in this channel.'],
-    [`${prefix}ces`, 'Clear edited-message snipes.'],
-    [`${prefix}ticket`, 'Create a single ticket panel with editable embed and button settings.'],
-    [`${prefix}multipleticket`, 'Create one shared embed with up to six ticket buttons.'],
-    [`${prefix}closeticket/ ct`, 'Close the current ticket.'],
-    [`${prefix}say <message>`, 'Send a message as the bot while preserving spaces, line breaks and Discord formatting.'],
-    [`${prefix}reply <message>`, 'Reply to the message you selected/replied to as the bot.'],
-    [`${prefix}kick @user [reason]`, 'Kick a member and DM the kick card.'],
-    [`${prefix}ban @user [reason]`, 'Ban a member and DM the ban card.'],
-    [`${prefix}unban <user ID>`, 'Unban a user by ID.'],
-    [`${prefix}67 give @user`, 'Give the 67 NOOB effect for five minutes (Level 67 or Owner role).'],
-    [`${prefix}report @user <reason>`, 'Privately report a member to the configured 3ST User Report channel. 7-minute cooldown per reporter.'],
-    [`${prefix}setupreportlog/ setupreport #channel`, 'Connect the 3ST User Report log to an existing channel.'],
-    [`${prefix}hug @user`, 'Hug a member.'],
-    [`${prefix}kiss @user`, 'Kiss a member.'],
-    [`${prefix}slap @user`, 'Slap a member.'],
-    [`${prefix}ship @user @user`, 'Give two members a random compatibility score and GIF.'],
-    [`${prefix}whisper/ w @user <message>`, 'Send a private whisper to a member by DM.'],
-    [`${prefix}blehhh @user <10s-30m>`, 'Give a member the Blehhh role for a temporary duration (boosters only).'],
-    [`${prefix}unblehhh @user`, 'Remove the Blehhh role immediately (boosters only).'],
-    [`${prefix}help <command>`, 'Explain one command.'],
-    [`${prefix}setupaudit #channel`, 'Connect 3ST audit logs to an existing channel; never creates a new channel.'],
-    [`${prefix}commands`, 'Show the full command list.'],
+    // Moderation
+    [`${prefix}warn @user [reason]`, 'Warn a member and DM them a warning card.', 'Moderation'],
+    [`${prefix}unwarn @user <number|all>`, 'Remove one or all warnings.', 'Moderation'],
+    [`${prefix}warnings / warns @user`, 'View a member’s warning history.', 'Moderation'],
+    [`${prefix}mute / timeout @user <duration> [reason]`, 'Timeout a member.', 'Moderation'],
+    [`${prefix}unmute / untimeout @user`, 'Remove a member’s timeout.', 'Moderation'],
+    [`${prefix}kick @user [reason]`, 'Kick a member from the server.', 'Moderation'],
+    [`${prefix}ban @user [reason]`, 'Ban a member from the server.', 'Moderation'],
+    [`${prefix}unban <user ID>`, 'Unban a user by ID.', 'Moderation'],
+    [`${prefix}report @user <reason>`, 'Send a private report to the configured report channel.', 'Moderation'],
+    [`${prefix}setupreport / setupreportlog #channel`, 'Connect the report log to an existing channel.', 'Moderation'],
+    [`${prefix}modcheck @staff`, 'View tracked moderation activity for a staff member.', 'Moderation'],
+
+    // Server & roles
+    [`${prefix}serverinfo`, 'View server information and statistics.', 'Server & roles'],
+    [`${prefix}roleinfo / ri @role`, 'View role details and permissions.', 'Server & roles'],
+    [`${prefix}role / r add|give|remove @user <role>`, 'Add or remove a member role.', 'Server & roles'],
+    [`${prefix}nick / n @user <nickname>`, 'Change a member’s nickname.', 'Server & roles'],
+    [`${prefix}clearnick / cn @user`, 'Clear a member’s nickname.', 'Server & roles'],
+    [`${prefix}artist`, 'Claim the Artist role if eligible.', 'Server & roles'],
+    [`${prefix}pro`, 'Claim the Pro Player role if eligible.', 'Server & roles'],
+    [`${prefix}setwelcome #channel`, 'Choose the welcome channel.', 'Server & roles'],
+    [`${prefix}setgoodbye #channel`, 'Choose the goodbye channel.', 'Server & roles'],
+    [`${prefix}settryout #channel`, 'Choose the tryout information channel.', 'Server & roles'],
+    [`${prefix}setupaudit #channel`, 'Connect audit logs to an existing channel.', 'Server & roles'],
+    [`${prefix}prefix <new prefix>`, 'Change the bot prefix for this server.', 'Server & roles'],
+    [`${prefix}slowmode <duration|off>`, 'Set or disable channel slowmode.', 'Server & roles'],
+    [`${prefix}lock / unlock`, 'Lock or unlock the current channel.', 'Server & roles'],
+
+    // Tickets
+    [`${prefix}ticket`, 'Create a single ticket panel.', 'Tickets'],
+    [`${prefix}multipleticket`, 'Create a panel with multiple ticket buttons.', 'Tickets'],
+    [`${prefix}editticket / ticketedit`, 'Edit an existing ticket panel.', 'Tickets'],
+    [`${prefix}closeticket / ct <reason>`, 'Close the current ticket with a reason.', 'Tickets'],
+
+    // Utility & information
+    [`${prefix}afk [reason]`, 'Set your AFK status.', 'Utility'],
+    [`${prefix}checkuser / cu @user`, 'View an eligible member profile.', 'Utility'],
+    [`${prefix}invites [@user]`, 'View invite statistics.', 'Utility'],
+    [`${prefix}p / c / purge <amount>`, 'Delete recent messages.', 'Utility'],
+    [`${prefix}s / snipe [number]`, 'View a recently deleted message.', 'Utility'],
+    [`${prefix}cs`, 'Clear deleted-message history.', 'Utility'],
+    [`${prefix}es`, 'View the latest edited message.', 'Utility'],
+    [`${prefix}ces`, 'Clear edited-message history.', 'Utility'],
+    [`${prefix}embed #HEX <message>`, 'Send a custom embed; supports attachments.', 'Utility'],
+    [`${prefix}button / panelbutton <message ID> | label | destination`, 'Add a link or channel button to a bot message.', 'Utility'],
+    [`${prefix}say <message>`, 'Send text as the bot.', 'Utility'],
+    [`${prefix}reply <message ID> <message>`, 'Reply to a message as the bot.', 'Utility'],
+    [`${prefix}webhook`, 'Open the interactive Webhook Studio.', 'Utility'],
+    [`${prefix}help <command>`, 'Get details and usage for one command.', 'Utility'],
+    [`${prefix}commands`, 'Open this command guide.', 'Utility'],
+
+    // Fun & social
+    [`${prefix}truth / dare / tod`, 'Get a Truth, Dare, or random prompt.', 'Fun & social'],
+    [`${prefix}wyr / nhie / random`, 'Get a game prompt.', 'Fun & social'],
+    [`${prefix}coinflip`, 'Flip a coin.', 'Fun & social'],
+    [`${prefix}priv`, 'Get a Roblox private-server link.', 'Fun & social'],
+    [`${prefix}hug @user`, 'Send a hug interaction.', 'Fun & social'],
+    [`${prefix}kiss @user`, 'Send a kiss interaction.', 'Fun & social'],
+    [`${prefix}slap @user`, 'Send a slap interaction.', 'Fun & social'],
+    [`${prefix}ship @user @user`, 'Generate a fun compatibility score.', 'Fun & social'],
+    [`${prefix}whisper / w @user <message>`, 'Send a private whisper by DM.', 'Fun & social'],
+
+    // Roles & timed effects
+    [`${prefix}birthday @user / rbirthday @user`, 'Give or remove the birthday effect.', 'Timed effects'],
+    [`${prefix}6777 @user`, 'Use the 6777 effect (Level 67 access).', 'Timed effects'],
+    [`${prefix}67 give @user`, 'Give the 67 effect (eligible members only).', 'Timed effects'],
+    [`${prefix}poop @user`, 'Use the temporary Poop effect (staff).', 'Timed effects'],
+    [`${prefix}reactset @user <emoji> <duration>`, 'Apply a custom timed reaction (authorized roles).', 'Timed effects'],
+    [`${prefix}blehhh @user <duration>`, 'Give the temporary Blehhh role (eligible boosters).', 'Timed effects'],
+    [`${prefix}unblehhh @user`, 'Remove the Blehhh role.', 'Timed effects'],
+
+    // Owner tools
+    [`${prefix}lvl <level> @user`, 'Assign a level role (3ST owners only).', 'Owner tools'],
+    [`${prefix}lvl remove <level> @user`, 'Remove a level role (3ST owners only).', 'Owner tools']
   ];
 }
 
@@ -774,18 +792,28 @@ async function sendTodPrompt(message, kind) {
 
 function buildCommandsPayload(prefix, requestedPage = 0) {
   const commands = commandList(prefix);
-  const pageSize = 8;
-  const pageCount = Math.max(1, Math.ceil(commands.length / pageSize));
+  const categories = [...new Set(commands.map(([, , category]) => category))];
+  const pageCount = categories.length;
   const page = Math.max(0, Math.min(pageCount - 1, Number(requestedPage) || 0));
-  const entries = commands.slice(page * pageSize, (page + 1) * pageSize);
+  const category = categories[page];
+  const entries = commands.filter(([, , group]) => group === category);
+  const description = entries
+    .map(([usage, detail]) => `**${usage}**\n${detail}`)
+    .join('\n\n');
+
   const embed = new EmbedBuilder()
     .setColor(0x5865F2)
-    .setTitle('📜 3ST Bot Commands')
-    .setDescription(entries.map(([usage, description]) => `**${usage}** — ${description}`).join('\\n'))
-    .setFooter({ text: `Page ${page + 1}/${pageCount} • ${commands.length} commands • Prefix: ${prefix}` });
+    .setTitle('✦ 3ST Bot — Command Guide')
+    .setDescription(`**${category}**  ·  ${entries.length} commands\n\n${description}`)
+    .addFields({
+      name: 'Quick tip',
+      value: `Use \`${prefix}help <command>\` for details. Items in [brackets] are optional; items in <angle brackets> are required.`
+    })
+    .setFooter({ text: `Category ${page + 1}/${pageCount} • ${commands.length} commands total • Prefix: ${prefix}` });
+
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`commands:prev:${page}`).setEmoji('◀️').setLabel('Back').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
-    new ButtonBuilder().setCustomId(`commands:home:${page}`).setEmoji('🏠').setLabel('Home').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`commands:prev:${page}`).setEmoji('◀️').setLabel('Previous').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+    new ButtonBuilder().setCustomId(`commands:home:${page}`).setEmoji('📚').setLabel('First category').setStyle(ButtonStyle.Primary).setDisabled(page === 0),
     new ButtonBuilder().setCustomId(`commands:next:${page}`).setEmoji('▶️').setLabel('Next').setStyle(ButtonStyle.Secondary).setDisabled(page === pageCount - 1)
   );
   return { embeds: [embed], components: [row] };
