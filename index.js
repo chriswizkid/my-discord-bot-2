@@ -811,7 +811,6 @@ const slashCommandSpecs = [
 ['checkuser','View a member profile.',[U('member','Member')]],
 ['modcheck','View staff moderation stats.',[U('staff','Staff member')]],
 ['embed','Create a custom embed.',[S('color','Hex colour, e.g. #5865F2',true),S('message','Embed text',true)]],
-['panelbutton','Add a button to a panel.',[S('message_id','Panel message ID',true),S('label','Button label',true),S('destination','Channel ID or HTTPS URL',true)]],
 ['button','Add a link or channel button to a bot message.',[S('message_id','Message ID',true),S('label','Button label',true),S('destination','Channel mention/ID or HTTPS URL',true)]],
 ['truth','Get a random truth prompt.',[]],
 ['setwelcome','Set the welcome channel.',[C('channel','Welcome channel')]],
@@ -835,9 +834,8 @@ const slashCommandSpecs = [
 ['lock','Lock this channel.',[]],['unlock','Unlock this channel.',[]],
 ['purge','Delete recent messages.',[N('amount','Number of messages',true,1,100)]],
 ['snipe','Show a deleted message.',[N('number','Position; 1 is newest',false,1,100)]],
-['s','Show a deleted message.',[N('number','Position; 1 is newest',false,1,100)]],
 ['cs','Clear deleted-message history.',[]],['es','Show latest edited message.',[]],['ces','Clear edited-message history.',[]],
-['ticket','Start ticket panel setup.',[]],['multipleticket','Start multi-ticket panel setup.',[]],['closeticket','Close this ticket.',[]],
+['ticket','Start ticket panel setup.',[]],['multipleticket','Start multi-ticket panel setup.',[]],['closeticket','Close this ticket with a reason.',[S('reason','Why this ticket is being closed',true)]],
 ['say','Send a message as the bot.',[S('message','Message content',true)]],
 ['reply','Reply to a message ID.',[S('message_id','Message ID',true),S('message','Reply content',true)]],
 ['kick','Kick a member.',[U('member','Member'),S('reason','Reason')]],
@@ -2169,7 +2167,7 @@ async function handleCommandMessage(message) {
       const isStaff = hasPerm(message.member, PermissionsBitField.Flags.ManageChannels);
       if (message.author.id !== ownerId && !isSelectedUser && !isSelectedRole && !isStaff) return sendTemp(message.channel, '❌ Only the ticket creator, selected ticket staff, or staff with Manage Channels can close this ticket.', 5000);
       const reason = args.join(' ').trim();
-      if (!reason) return sendTemp(message.channel, `Usage: ${prefix}closeticket <reason> — or click the **Close Ticket** button to enter a reason in a form.`, 7000);
+      if (!reason) return sendTemp(message.channel, `Enter a reason to close this ticket. Example: ${prefix}closeticket Duplicate ticket.`, 6000);
       const ticket = message.channel, category = ticket.parent;
       if (isStaff) {
         const stats = staffStatsFor(message.guild.id, message.author.id);
