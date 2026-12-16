@@ -13,6 +13,7 @@ const {
   ChannelSelectMenuBuilder,
   StringSelectMenuBuilder,
   MentionableSelectMenuBuilder,
+  RoleSelectMenuBuilder,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -3017,8 +3018,8 @@ client.on('interactionCreate', async (interaction) => {
       Object.assign(c, { name, title: name, buttonLabel: name, description, channelName, questionCount: count, questions: Array.from({ length: count }, (_, i) => c.questions?.[i] || '') });
       saveData();
       const category = new ChannelSelectMenuBuilder().setCustomId('selectiveticket:category:' + id).setPlaceholder('Choose ticket category').setChannelTypes(ChannelType.GuildCategory).setMinValues(1).setMaxValues(1);
-      const access = new MentionableSelectMenuBuilder().setCustomId('selectiveticket:access:' + id).setPlaceholder('Staff access only — no ping').setMinValues(0).setMaxValues(25);
-      const ping = new MentionableSelectMenuBuilder().setCustomId('selectiveticket:ping:' + id).setPlaceholder('Staff access + mention').setMinValues(0).setMaxValues(25);
+      const access = new RoleSelectMenuBuilder().setCustomId('selectiveticket:access:' + id).setPlaceholder('Staff access only — no ping').setMinValues(0).setMaxValues(25);
+      const ping = new RoleSelectMenuBuilder().setCustomId('selectiveticket:ping:' + id).setPlaceholder('Staff access + mention').setMinValues(0).setMaxValues(25);
       const rows = [new ActionRowBuilder().addComponents(category), new ActionRowBuilder().addComponents(access), new ActionRowBuilder().addComponents(ping)];
       if (count > 0) {
         const buttons = [];
@@ -3034,15 +3035,11 @@ client.on('interactionCreate', async (interaction) => {
       c.categoryId = interaction.values[0]; saveData();
       return interaction.reply({ content: '✅ Ticket category saved.', ephemeral: true });
     }
-    if (interaction.isMentionableSelectMenu() && (interaction.customId.startsWith('selectiveticket:access:') || interaction.customId.startsWith('selectiveticket:ping:'))) {
+    if (interaction.isRoleSelectMenu() && (interaction.customId.startsWith('selectiveticket:access:') || interaction.customId.startsWith('selectiveticket:ping:'))) {
       const isPing = interaction.customId.startsWith('selectiveticket:ping:'), id = interaction.customId.split(':')[2], c = data.tickets[id];
       if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
       if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can edit this.', ephemeral: true });
-      const ids = [], types = [];
-      for (const value of interaction.values) {
-        if (interaction.guild.roles.cache.has(value)) { ids.push(value); types.push('role'); }
-        else if (interaction.guild.members.cache.has(value)) { ids.push(value); types.push('user'); }
-      }
+      const ids = [...interaction.values], types = ids.map(() => 'role');
       if (isPing) { c.pingTagIds = ids; c.pingTagTypes = types; } else { c.accessTagIds = ids; c.accessTagTypes = types; }
       const combined = new Map();
       [...(c.accessTagIds || []).map((v, i) => [v, (c.accessTagTypes || [])[i] || 'role']), ...(c.pingTagIds || []).map((v, i) => [v, (c.pingTagTypes || [])[i] || 'role'])].forEach(([v, t]) => combined.set(v, t));
