@@ -254,6 +254,9 @@ async function initializeMongoDB() {
   } catch (error) {
     mongoCollection = null;
     processedCommandCollection = null;
+    if (runtimeLockHeartbeat) clearInterval(runtimeLockHeartbeat);
+    runtimeLockHeartbeat = null;
+    runtimeLockCollection = null;
     if (mongoClient) await mongoClient.close().catch(() => {});
     mongoClient = null;
     console.error('FATAL: MongoDB/runtime lock initialization failed; bot commands will stay disabled:', error.message);
@@ -970,7 +973,7 @@ async function createSelectiveTicket(interaction, id, answers) {
   catch (error) { console.error('[SELECTIVE TICKET] Channel creation failed:', error); return interaction.reply({ content: '❌ I could not create the ticket. Check Manage Channels and category permissions.', ephemeral: true }); }
   const embed = new EmbedBuilder().setColor(c.color || 0x5865F2).setTitle(c.name || 'Support Ticket').setDescription(normalizeEmbedMarkdown((c.description || '') + '\n\nWelcome ' + interaction.user + '! Staff will help you here.')).setFooter({ text: '3ST Bot ~ Built for Rivals. United by 3ST.', iconURL: client.user.displayAvatarURL() });
   const fields = (c.questions || []).map((question, i) => ({ name: String(question || ('Question ' + (i + 1))).slice(0, 256), value: String(answers[i] || 'No answer').slice(0, 1024) || 'No answer' }));
-  if (fields.length) embed.addFields(fields.slice(0, 12));
+  if (fields.length) embed.addFields(...fields.slice(0, 12));
   const pingIds = c.pingTagIds || [], pingTypes = c.pingTagTypes || [];
   const pingUsers = pingIds.filter((v, i) => pingTypes[i] === 'user'), pingRoles = pingIds.filter((v, i) => pingTypes[i] !== 'user');
   const close = new ButtonBuilder().setCustomId('ticket:close').setLabel('Close Ticket').setEmoji('🔒').setStyle(ButtonStyle.Danger);
@@ -3020,7 +3023,7 @@ client.on('interactionCreate', async (interaction) => {
       if (count > 0) {
         const buttons = [];
         for (let page = 0; page < Math.ceil(count / 5); page++) buttons.push(new ButtonBuilder().setCustomId('selectiveticket:questions:' + id + ':' + page).setLabel('Questions ' + (page * 5 + 1) + '–' + Math.min(count, (page + 1) * 5)).setStyle(ButtonStyle.Primary));
-        rows.push(new ActionRowBuilder().addComponents(buttons));
+        rows.push(new ActionRowBuilder().addComponents(...buttons));
       }
       return interaction.reply({ content: '✅ **' + name + '** saved. Choose its category and staff access. ' + (count ? 'Then configure all ' + count + ' questions.' : 'This type will ask no questions.'), components: rows, ephemeral: true });
     }
