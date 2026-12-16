@@ -203,6 +203,7 @@ async function initializeMongoDB() {
       return false;
     }
 
+    let heartbeatFailures = 0;
     runtimeLockHeartbeat = setInterval(async () => {
       try {
         const result = await runtimeLockCollection.updateOne(
@@ -210,16 +211,27 @@ async function initializeMongoDB() {
           { $set: { expiresAt: new Date(Date.now() + 90000), updatedAt: new Date() } }
         );
         if (!result.matchedCount) {
-          console.error('FATAL: 3ST runtime lock was lost. Disabling this bot process.');
+          console.error('FATAL: 3ST runtime lock was lost. This instance must stop.');
           runtimeReady = false;
+          clearInterval(runtimeLockHeartbeat);
           client.destroy();
           if (mongoClient) await mongoClient.close().catch(() => {});
-          clearInterval(runtimeLockHeartbeat);
+          process.exit(1);
+          return;
         }
+        heartbeatFailures = 0;
       } catch (error) {
-        console.error('3ST runtime lock heartbeat failed:', error.message);
-        runtimeReady = false;
-        client.destroy();
+        heartbeatFailures++;
+        console.error('[RUNTIME LOCK] Heartbeat failed (' + heartbeatFailures + '/3):', error.message);
+        // A transient DNS/network timeout should not immediately kill a healthy bot.
+        // Three missed renewals are treated as unsafe; stop so the host can restart cleanly.
+        if (heartbeatFailures >= 3) {
+          runtimeReady = false;
+          clearInterval(runtimeLockHeartbeat);
+          client.destroy();
+          if (mongoClient) await mongoClient.close().catch(() => {});
+          process.exit(1);
+        }
       }
     }, 30000);
     runtimeLockHeartbeat.unref?.();
@@ -1321,15 +1333,9 @@ function ordinalSuffix(n) {
   return n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th';
 }
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}`);
   runtimeReady = false;
-  const lockAcquired = await initializeMongoDB();
-  if (!lockAcquired) {
-    console.error('3ST Bot handlers are disabled on this instance. Check ModVC for duplicate running instances.');
-    client.destroy();
-    return;
-  }
   const threeStGuild = client.guilds.cache.get(THREE_ST_GUILD_ID);
   if (threeStGuild) {
     blehhhEmojiCache = await threeStGuild.emojis.fetch().catch(error => {
@@ -3295,4 +3301,40 @@ client.on('interactionCreate', async (interaction) => {
   }
 });
 
-client.login(TOKEN);
+async function startBot() {
+  let lockAcquired = false;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    lockAcquired = await initializeMongoDB();
+    if (lockAcquired) break;
+    if (attempt < 4) {
+      const delay = Math.min(30000, 2000 * Math.pow(2, attempt));
+      console.error('[STARTUP] MongoDB/runtime lock unavailable; retrying in ' + delay + 'ms (' + (attempt + 1) + '/5).');
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+  if (!lockAcquired) {
+    console.error('[STARTUP] Could not acquire the 3ST runtime lock. Exiting safely.');
+    process.exit(1);
+    return;
+  }
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await client.login(TOKEN);
+      return;
+    } catch (error) {
+      const delay = Math.min(30000, 2000 * Math.pow(2, attempt));
+      console.error('[STARTUP] Discord login failed: ' + error.message + '. Retry delay: ' + delay + 'ms.');
+      if (attempt === 5) {
+        await releaseRuntimeLock();
+        process.exit(1);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+}
+startBot().catch(async error => {
+  console.error('[STARTUP] Fatal startup error:', error);
+  await releaseRuntimeLock();
+  process.exit(1);
+});
