@@ -2197,7 +2197,7 @@ async function handleCommandMessage(message) {
     // EDIT EXISTING TICKET PANELS — available any time with -editticket.
     if (cmd === 'editticket' || cmd === 'ticketedit') {
       if (!hasPerm(message.member, PermissionsBitField.Flags.ManageGuild)) return sendTemp(message.channel, '❌ You need **Manage Server** permission.', 5000);
-      const configs = Object.entries(data.tickets).filter(([id,c]) => c.guildId === message.guild.id && c.categoryId && c.buttonLabel);
+      const configs = Object.entries(data.tickets).filter(([id,c]) => c.guildId === message.guild.id && !c.selectiveTicket && c.categoryId && c.buttonLabel);
       if (!configs.length) return sendTemp(message.channel, '❌ No configured ticket panels were found.', 5000);
       const menu = new StringSelectMenuBuilder().setCustomId('ticket:managepick').setPlaceholder('Choose a ticket type to edit').setMinValues(1).setMaxValues(1).addOptions(configs.slice(0,25).map(([id,c]) => ({label:String(c.name || 'Ticket').slice(0,100),description:String(c.buttonLabel || 'Open Ticket').slice(0,100),value:id})));
       return message.channel.send({content:'🛠️ **3ST Ticket Manager**\nChoose a ticket type to edit its details, button, category, staff visibility/mentions, or public panel appearance.',components:[new ActionRowBuilder().addComponents(menu)]});
