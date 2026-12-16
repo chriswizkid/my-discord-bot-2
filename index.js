@@ -64,6 +64,8 @@ const defaultData = {
   warnings: {},
   tickets: {},
   ticketPanels: {},
+  selectiveTicketPanels: {},
+  selectiveTicketSessions: {},
   auditChannels: {},
   reportLogs: {},
   reportCooldowns: {},
@@ -688,6 +690,7 @@ function commandList(prefix) {
     // Tickets
     [`${prefix}ticket`, 'Create a single ticket panel.', 'Tickets'],
     [`${prefix}multipleticket`, 'Create a panel with multiple ticket buttons.', 'Tickets'],
+    [`${prefix}selectiveticket`, 'Create a dropdown ticket panel with up to 12 questions per ticket type.', 'Tickets'],
     [`${prefix}editticket / ticketedit`, 'Edit an existing ticket panel.', 'Tickets'],
     [`${prefix}closeticket / ct <reason>`, 'Close the current ticket with a reason.', 'Tickets'],
 
@@ -934,6 +937,47 @@ function buildInviteStatsEmbed(guild, member) {
     .setFooter({ text: '3ST Bot • Tracked since invite tracking was enabled' }).setTimestamp();
 }
 
+async function showSelectiveAnswerModal(interaction, id, page) {
+  const c = data.tickets[id];
+  if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+  const totalPages = Math.ceil(c.questionCount / 5);
+  if (!Number.isInteger(page) || page < 0 || page >= totalPages) return interaction.reply({ content: '❌ Question page not found.', ephemeral: true });
+  const modal = new ModalBuilder().setCustomId('selectiveticket:answermodal:' + id + ':' + page).setTitle('Ticket Questions ' + (page + 1) + '/' + totalPages);
+  const rows = [];
+  for (let i = 0; i < 5; i++) { const index = page * 5 + i; if (index >= c.questionCount) break; rows.push(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('a' + i).setLabel(String(c.questions[index] || ('Question ' + (index + 1))).slice(0, 45)).setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000))); }
+  modal.addComponents(...rows); return interaction.showModal(modal);
+}
+
+async function createSelectiveTicket(interaction, id, answers) {
+  const c = data.tickets[id];
+  if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+  const existing = interaction.guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && ch.topic?.startsWith('3ST-TICKET:') && ch.topic.split(':')[1] === interaction.user.id);
+  if (existing) return interaction.reply({ content: 'You already have a ticket: ' + existing, ephemeral: true });
+  const category = interaction.guild.channels.cache.get(c.categoryId);
+  if (!category || category.type !== ChannelType.GuildCategory) return interaction.reply({ content: '❌ This ticket type has no valid category. Contact staff.', ephemeral: true });
+  const clean = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const channelName = (clean(c.channelName || c.name).slice(0, 35) || 'ticket') + '-' + (clean(interaction.user.username).slice(0, 25) || interaction.user.id);
+  const allIds = c.tagIds || [], allTypes = c.tagTypes || [];
+  const overwrites = [
+    { id: interaction.guild.roles.everyone.id, deny: [PermissionsBitField.Flags.ViewChannel] },
+    { id: interaction.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory, PermissionsBitField.Flags.AttachFiles] },
+    { id: client.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory, PermissionsBitField.Flags.ManageChannels, PermissionsBitField.Flags.ManageMessages] }
+  ];
+  const seen = new Set([interaction.guild.roles.everyone.id, interaction.user.id, client.user.id]);
+  for (let i = 0; i < allIds.length; i++) { const tagId = allIds[i]; if (seen.has(tagId)) continue; seen.add(tagId); overwrites.push({ id: tagId, type: allTypes[i] === 'user' ? OverwriteType.Member : OverwriteType.Role, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory, PermissionsBitField.Flags.AttachFiles] }); }
+  let channel;
+  try { channel = await interaction.guild.channels.create({ name: channelName.slice(0, 95), type: ChannelType.GuildText, parent: category.id, topic: '3ST-TICKET:' + interaction.user.id + ':' + id, permissionOverwrites: overwrites }); }
+  catch (error) { console.error('[SELECTIVE TICKET] Channel creation failed:', error); return interaction.reply({ content: '❌ I could not create the ticket. Check Manage Channels and category permissions.', ephemeral: true }); }
+  const embed = new EmbedBuilder().setColor(c.color || 0x5865F2).setTitle(c.name || 'Support Ticket').setDescription(normalizeEmbedMarkdown((c.description || '') + '\n\nWelcome ' + interaction.user + '! Staff will help you here.')).setFooter({ text: '3ST Bot ~ Built for Rivals. United by 3ST.', iconURL: client.user.displayAvatarURL() });
+  const fields = (c.questions || []).map((question, i) => ({ name: String(question || ('Question ' + (i + 1))).slice(0, 256), value: String(answers[i] || 'No answer').slice(0, 1024) || 'No answer' }));
+  if (fields.length) embed.addFields(fields.slice(0, 12));
+  const pingIds = c.pingTagIds || [], pingTypes = c.pingTagTypes || [];
+  const pingUsers = pingIds.filter((v, i) => pingTypes[i] === 'user'), pingRoles = pingIds.filter((v, i) => pingTypes[i] !== 'user');
+  const close = new ButtonBuilder().setCustomId('ticket:close').setLabel('Close Ticket').setEmoji('🔒').setStyle(ButtonStyle.Danger);
+  await channel.send({ content: [interaction.user.toString(), ...pingUsers.map(v => '<@' + v + '>'), ...pingRoles.map(v => '<@&' + v + '>')].join(' '), embeds: [embed], components: [new ActionRowBuilder().addComponents(close)], allowedMentions: { users: [interaction.user.id, ...pingUsers], roles: pingRoles } });
+  await auditLog(interaction.guild, '🎟️ Selective Ticket Created', channel.toString() + ' was created by ' + interaction.user + ' (' + c.name + ').', 0x57F287, [{ name: 'Ticket Type', value: c.name }, { name: 'Creator', value: interaction.user.tag + ' (' + interaction.user.id + ')' }, { name: 'Category', value: category.name }]);
+  return interaction.reply({ content: '🎟️ **' + c.name + '** created: ' + channel, ephemeral: true });
+}
 async function dispatchSlashCommand(interaction) {
   await interaction.deferReply();
   if (!interaction.guild || interaction.guildId !== THREE_ST_GUILD_ID) {
@@ -2187,6 +2231,21 @@ async function handleCommandMessage(message) {
       saveData();
       return setupMessage;
     }
+    // SELECTIVE DROPDOWN TICKET PANEL — separate from classic and multi-button ticket systems.
+    if (cmd === 'selectiveticket') {
+      if (!hasPerm(message.member, PermissionsBitField.Flags.ManageGuild)) return sendTemp(message.channel, '❌ You need **Manage Server** permission.', 5000);
+      const groupId = 'sel-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,7);
+      const id = 'st-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,7);
+      data.selectiveTicketPanels[groupId] = { guildId: message.guild.id, createdBy: message.author.id, panelChannelId: message.channel.id, panelMessageId: null, ticketIds: [], panelTitle: '3ST Support Centre', panelDescription: 'Choose the type of ticket you want to open.', footerText: '3ST Bot ~ Built for Rivals. United by 3ST.', embedColor: 0x232428 };
+      data.tickets[id] = { guildId: message.guild.id, createdBy: message.author.id, selectiveTicket: true, selectivePanelId: groupId, panelChannelId: message.channel.id, panelMessageId: null, categoryId: null, name: 'General Support', description: 'How can our team help you?', channelName: 'support', title: 'General Support', color: 0x5865F2, embedColor: 0x5865F2, questionCount: 0, questions: [], tagIds: [], tagTypes: [], accessTagIds: [], accessTagTypes: [], pingTagIds: [], pingTagTypes: [] };
+      data.selectiveTicketPanels[groupId].ticketIds.push(id);
+      saveData();
+      await safeDelete(message);
+      const setup = new ButtonBuilder().setCustomId('selectiveticket:setup:' + id).setLabel('Configure First Ticket Type').setEmoji('⚙️').setStyle(ButtonStyle.Primary);
+      const add = new ButtonBuilder().setCustomId('selectiveticket:add:' + groupId).setLabel('Add Ticket Type').setEmoji('➕').setStyle(ButtonStyle.Secondary);
+      const publish = new ButtonBuilder().setCustomId('selectiveticket:publish:' + groupId).setLabel('Publish Dropdown Panel').setEmoji('📨').setStyle(ButtonStyle.Success);
+      return message.channel.send({ embeds: [new EmbedBuilder().setColor(0x5865F2).setTitle('🎟️ Selective Ticket Setup').setDescription('Configure ticket types separately, add up to 12 questions to each type, then publish one dropdown panel.')], components: [new ActionRowBuilder().addComponents(setup, add, publish)] });
+    }
     // CLOSE TICKET — message command accepts a reason; button opens the reason modal.
     if (cmd === 'closeticket' || cmd === 'ct') {
       const topic = message.channel.topic || '';
@@ -2931,6 +2990,129 @@ client.on('interactionCreate', async (interaction) => {
     if(interaction.isButton()&&interaction.customId==='webhook:deletecancel')
       return interaction.update({content:'Webhook deletion cancelled.',components:[]});
 
+    // SELECTIVE TICKET CONFIGURATION
+    if (interaction.isButton() && interaction.customId.startsWith('selectiveticket:setup:')) {
+      const id = interaction.customId.split(':')[2], c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+      if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can configure this.', ephemeral: true });
+      const modal = new ModalBuilder().setCustomId('selectiveticket:setupmodal:' + id).setTitle('Configure Ticket Type');
+      const field = (key, label, value, style, max) => new TextInputBuilder().setCustomId(key).setLabel(label).setValue(String(value || '').slice(0, max)).setStyle(style).setRequired(true).setMaxLength(max);
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(field('stname', 'Ticket type name', c.name || 'General Support', TextInputStyle.Short, 80)),
+        new ActionRowBuilder().addComponents(field('stdesc', 'Short description', c.description || 'How can our team help?', TextInputStyle.Paragraph, 900)),
+        new ActionRowBuilder().addComponents(field('stchannel', 'Channel name prefix', c.channelName || 'support', TextInputStyle.Short, 40)),
+        new ActionRowBuilder().addComponents(field('stcount', 'Number of questions (0–12)', String(c.questionCount || 0), TextInputStyle.Short, 2))
+      );
+      return interaction.showModal(modal);
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('selectiveticket:setupmodal:')) {
+      const id = interaction.customId.split(':')[2], c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+      if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can edit this.', ephemeral: true });
+      const name = interaction.fields.getTextInputValue('stname').trim(), description = interaction.fields.getTextInputValue('stdesc').trim(), channelName = interaction.fields.getTextInputValue('stchannel').trim(), countText = interaction.fields.getTextInputValue('stcount').trim(), count = Number(countText);
+      if (!name || !description || !channelName || !/^\d{1,2}$/.test(countText) || !Number.isInteger(count) || count < 0 || count > 12) return interaction.reply({ content: '❌ Enter all details and a whole-number question count from 0 to 12.', ephemeral: true });
+      Object.assign(c, { name, title: name, buttonLabel: name, description, channelName, questionCount: count, questions: Array.from({ length: count }, (_, i) => c.questions?.[i] || '') });
+      saveData();
+      const category = new ChannelSelectMenuBuilder().setCustomId('selectiveticket:category:' + id).setPlaceholder('Choose ticket category').setChannelTypes(ChannelType.GuildCategory).setMinValues(1).setMaxValues(1);
+      const access = new MentionableSelectMenuBuilder().setCustomId('selectiveticket:access:' + id).setPlaceholder('Staff access only — no ping').setMinValues(0).setMaxValues(25);
+      const ping = new MentionableSelectMenuBuilder().setCustomId('selectiveticket:ping:' + id).setPlaceholder('Staff access + mention').setMinValues(0).setMaxValues(25);
+      const rows = [new ActionRowBuilder().addComponents(category), new ActionRowBuilder().addComponents(access), new ActionRowBuilder().addComponents(ping)];
+      if (count > 0) {
+        const buttons = [];
+        for (let page = 0; page < Math.ceil(count / 5); page++) buttons.push(new ButtonBuilder().setCustomId('selectiveticket:questions:' + id + ':' + page).setLabel('Questions ' + (page * 5 + 1) + '–' + Math.min(count, (page + 1) * 5)).setStyle(ButtonStyle.Primary));
+        rows.push(new ActionRowBuilder().addComponents(buttons));
+      }
+      return interaction.reply({ content: '✅ **' + name + '** saved. Choose its category and staff access. ' + (count ? 'Then configure all ' + count + ' questions.' : 'This type will ask no questions.'), components: rows, ephemeral: true });
+    }
+    if (interaction.isChannelSelectMenu() && interaction.customId.startsWith('selectiveticket:category:')) {
+      const id = interaction.customId.split(':')[2], c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+      if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can edit this.', ephemeral: true });
+      c.categoryId = interaction.values[0]; saveData();
+      return interaction.reply({ content: '✅ Ticket category saved.', ephemeral: true });
+    }
+    if (interaction.isMentionableSelectMenu() && (interaction.customId.startsWith('selectiveticket:access:') || interaction.customId.startsWith('selectiveticket:ping:'))) {
+      const isPing = interaction.customId.startsWith('selectiveticket:ping:'), id = interaction.customId.split(':')[2], c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+      if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can edit this.', ephemeral: true });
+      const ids = [], types = [];
+      for (const value of interaction.values) {
+        if (interaction.guild.roles.cache.has(value)) { ids.push(value); types.push('role'); }
+        else if (interaction.guild.members.cache.has(value)) { ids.push(value); types.push('user'); }
+      }
+      if (isPing) { c.pingTagIds = ids; c.pingTagTypes = types; } else { c.accessTagIds = ids; c.accessTagTypes = types; }
+      const combined = new Map();
+      [...(c.accessTagIds || []).map((v, i) => [v, (c.accessTagTypes || [])[i] || 'role']), ...(c.pingTagIds || []).map((v, i) => [v, (c.pingTagTypes || [])[i] || 'role'])].forEach(([v, t]) => combined.set(v, t));
+      c.tagIds = [...combined.keys()]; c.tagTypes = [...combined.values()]; saveData();
+      return interaction.reply({ content: isPing ? '✅ Staff access + mention saved.' : '✅ Access-only staff saved; these staff will not be pinged.', ephemeral: true });
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('selectiveticket:questions:')) {
+      const parts = interaction.customId.split(':'), id = parts[2], page = Number(parts[3]), c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId || !Number.isInteger(page) || page < 0 || page > 2) return interaction.reply({ content: '❌ Question page not found.', ephemeral: true });
+      if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can edit questions.', ephemeral: true });
+      const modal = new ModalBuilder().setCustomId('selectiveticket:questionmodal:' + id + ':' + page).setTitle('Ticket Questions ' + (page + 1) + '/3');
+      const rows = [];
+      for (let i = 0; i < 5; i++) { const index = page * 5 + i; if (index >= c.questionCount) break; const input = new TextInputBuilder().setCustomId('q' + i).setLabel('Question ' + (index + 1)).setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(200); if (c.questions?.[index]) input.setValue(c.questions[index].slice(0, 200)); rows.push(new ActionRowBuilder().addComponents(input)); }
+      modal.addComponents(...rows); return interaction.showModal(modal);
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('selectiveticket:questionmodal:')) {
+      const parts = interaction.customId.split(':'), id = parts[2], page = Number(parts[3]), c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+      if (interaction.user.id !== c.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can edit questions.', ephemeral: true });
+      for (let i = 0; i < 5; i++) { const index = page * 5 + i; if (index >= c.questionCount) break; const answer = interaction.fields.getTextInputValue('q' + i).trim(); if (!answer) return interaction.reply({ content: '❌ Question ' + (index + 1) + ' cannot be blank.', ephemeral: true }); c.questions[index] = answer; }
+      saveData(); return interaction.reply({ content: '✅ Saved question page ' + (page + 1) + ' for **' + c.name + '**.', ephemeral: true });
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('selectiveticket:add:')) {
+      const groupId = interaction.customId.split(':')[2], group = data.selectiveTicketPanels[groupId];
+      if (!group || group.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Selective panel not found.', ephemeral: true });
+      if (interaction.user.id !== group.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can add ticket types.', ephemeral: true });
+      if (group.ticketIds.length >= 25) return interaction.reply({ content: '❌ Discord dropdowns support up to 25 ticket types per panel.', ephemeral: true });
+      const id = 'st-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,7);
+      data.tickets[id] = { guildId: group.guildId, createdBy: group.createdBy, selectiveTicket: true, selectivePanelId: groupId, panelChannelId: group.panelChannelId, panelMessageId: null, categoryId: null, name: 'New Ticket', title: 'New Ticket', description: 'How can our team help?', channelName: 'support', questionCount: 0, questions: [], tagIds: [], tagTypes: [], accessTagIds: [], accessTagTypes: [], pingTagIds: [], pingTagTypes: [] };
+      group.ticketIds.push(id); saveData();
+      return interaction.reply({ content: 'New ticket type created. Configure it here:', components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('selectiveticket:setup:' + id).setLabel('Configure Ticket Type').setStyle(ButtonStyle.Primary))], ephemeral: true });
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('selectiveticket:publish:')) {
+      const groupId = interaction.customId.split(':')[2], group = data.selectiveTicketPanels[groupId];
+      if (!group || group.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Selective panel not found.', ephemeral: true });
+      if (interaction.user.id !== group.createdBy && !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)) return interaction.reply({ content: '❌ Only the creator or a Manage Server admin can publish this.', ephemeral: true });
+      const configs = group.ticketIds.map(id => ({ id, c: data.tickets[id] })).filter(x => x.c?.selectiveTicket && x.c.categoryId && x.c.name && (x.c.questions || []).filter(Boolean).length === x.c.questionCount);
+      if (!configs.length) return interaction.reply({ content: '❌ Configure at least one ticket type, choose its category, and finish its questions first.', ephemeral: true });
+      const menu = new StringSelectMenuBuilder().setCustomId('selectiveticket:choose:' + groupId).setPlaceholder('Choose a ticket type').setMinValues(1).setMaxValues(1).addOptions(configs.map(x => ({ label: String(x.c.name).slice(0, 100), description: String(x.c.description || 'Open a ticket').slice(0, 100), value: x.id })));
+      const embed = new EmbedBuilder().setColor(group.embedColor || 0x232428).setTitle(group.panelTitle || '3ST Support Centre').setDescription(normalizeEmbedMarkdown(group.panelDescription || 'Choose the type of ticket you want to open.')).setFooter({ text: group.footerText || '3ST Bot ~ Built for Rivals. United by 3ST.', iconURL: client.user.displayAvatarURL() });
+      const channel = await client.channels.fetch(group.panelChannelId).catch(() => null);
+      if (!channel?.isTextBased()) return interaction.reply({ content: '❌ I cannot find the panel channel.', ephemeral: true });
+      let panelMessage = group.panelMessageId ? await channel.messages.fetch(group.panelMessageId).catch(() => null) : null;
+      if (panelMessage) await panelMessage.edit({ embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] });
+      else { panelMessage = await channel.send({ embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] }); group.panelMessageId = panelMessage.id; }
+      for (const item of configs) { item.c.panelMessageId = panelMessage.id; item.c.panelChannelId = panelMessage.channelId; }
+      saveData(); return interaction.reply({ content: '✅ Published dropdown panel with ' + configs.length + ' ticket type(s). Each type supports up to 12 questions.', ephemeral: true });
+    }
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith('selectiveticket:choose:')) {
+      const groupId = interaction.customId.split(':')[2], group = data.selectiveTicketPanels[groupId], id = interaction.values[0], c = data.tickets[id];
+      if (!group || group.guildId !== interaction.guildId || !c?.selectiveTicket || c.selectivePanelId !== groupId) return interaction.reply({ content: '❌ This ticket type is no longer available.', ephemeral: true });
+      const existing = interaction.guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && ch.topic?.startsWith('3ST-TICKET:') && ch.topic.split(':')[1] === interaction.user.id);
+      if (existing) return interaction.reply({ content: 'You already have a ticket: ' + existing, ephemeral: true });
+      if (!c.questionCount) return createSelectiveTicket(interaction, id, []);
+      const sessionKey = interaction.guildId + ':' + interaction.user.id + ':' + id;
+      data.selectiveTicketSessions[sessionKey] = { answers: [], createdAt: Date.now() }; saveData();
+      return showSelectiveAnswerModal(interaction, id, 0);
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('selectiveticket:continue:')) {
+      const parts = interaction.customId.split(':'); return showSelectiveAnswerModal(interaction, parts[2], Number(parts[3]));
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('selectiveticket:answermodal:')) {
+      const parts = interaction.customId.split(':'), id = parts[2], page = Number(parts[3]), c = data.tickets[id];
+      if (!c?.selectiveTicket || c.guildId !== interaction.guildId) return interaction.reply({ content: '❌ Ticket type not found.', ephemeral: true });
+      const sessionKey = interaction.guildId + ':' + interaction.user.id + ':' + id, session = data.selectiveTicketSessions[sessionKey];
+      if (!session || Date.now() - session.createdAt > 1800000) { delete data.selectiveTicketSessions[sessionKey]; saveData(); return interaction.reply({ content: '❌ Your ticket application expired. Please choose the ticket type again.', ephemeral: true }); }
+      const start = page * 5;
+      for (let i = 0; i < 5 && start + i < c.questionCount; i++) session.answers[start + i] = interaction.fields.getTextInputValue('a' + i).trim();
+      saveData();
+      if (start + 5 < c.questionCount) return interaction.reply({ content: '✅ Answers saved. Continue to the next page:', components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('selectiveticket:continue:' + id + ':' + (page + 1)).setLabel('Continue Questions').setStyle(ButtonStyle.Primary))], ephemeral: true });
+      delete data.selectiveTicketSessions[sessionKey]; saveData();
+      return createSelectiveTicket(interaction, id, session.answers);
+    }
     if (interaction.isStringSelectMenu() && interaction.customId === 'ticket:managepick') {
       const id=interaction.values[0], c=data.tickets[id];
       if(!c||c.guildId!==interaction.guildId) return interaction.reply({content:'❌ Ticket configuration not found.',ephemeral:true});
